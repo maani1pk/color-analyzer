@@ -1,0 +1,12 @@
+# Secrets — never commit your API key
+.env
+*.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Local test artifacts
+test_swatch.png

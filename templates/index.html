@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Image Color Analyzer — powered by Claude</title>
+<style>
+  :root {
+    --bg:#0d1117; --panel:#161b22; --panel-2:#1c2230; --border:#2d333b;
+    --text:#e6edf3; --muted:#8b949e; --py-yellow:#ffd43b; --accent:#3fb950; --pipe:#58a6ff; --pink:#f778ba;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; padding:32px; }
+  .wrap { max-width:760px; margin:0 auto; }
+  header { text-align:center; margin-bottom:26px; }
+  header h1 { font-size:26px; } header h1 .c { color:var(--py-yellow); }
+  header p { color:var(--muted); margin-top:6px; font-size:14px; }
+  .drop {
+    border:2px dashed var(--border); border-radius:14px; padding:36px; text-align:center;
+    cursor:pointer; transition:.15s; background:var(--panel);
+  }
+  .drop:hover, .drop.over { border-color:var(--py-yellow); background:var(--panel-2); }
+  .drop .icon { font-size:42px; }
+  .drop p { color:var(--muted); font-size:14px; margin-top:8px; }
+  .drop b { color:var(--text); }
+  #preview { display:none; margin-top:18px; text-align:center; }
+  #preview img { max-width:100%; max-height:320px; border-radius:12px; border:1px solid var(--border); }
+  .btn {
+    display:block; width:100%; margin-top:16px; padding:13px; border:none; border-radius:10px;
+    background:var(--py-yellow); color:#1a1a1a; font-size:15px; font-weight:700; cursor:pointer;
+  }
+  .btn:disabled { opacity:.5; cursor:not-allowed; }
+  .status { text-align:center; color:var(--muted); margin-top:16px; font-size:14px; min-height:20px; }
+  .results { margin-top:24px; display:none; }
+  .mood { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:12px 16px; margin-bottom:16px; font-size:14px; font-style:italic; }
+  .swatch { display:flex; align-items:center; gap:14px; background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:10px 14px; margin-bottom:10px; }
+  .chip { width:48px; height:48px; border-radius:10px; flex-shrink:0; border:1px solid rgba(255,255,255,0.15); }
+  .swatch .meta { flex:1; }
+  .swatch .name { font-weight:600; font-size:15px; }
+  .swatch .hex { color:var(--muted); font-family:'Cascadia Code',monospace; font-size:12.5px; }
+  .bar-wrap { flex:1.4; max-width:200px; }
+  .bar-track { background:var(--panel-2); border-radius:6px; height:10px; overflow:hidden; }
+  .bar-fill { height:100%; border-radius:6px; }
+  .pct { font-size:12px; color:var(--muted); text-align:right; margin-top:3px; }
+  .err { color:#ff7b72; }
+  footer { text-align:center; color:var(--muted); font-size:12px; margin-top:30px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🎨 Image <span class="c">Color</span> Analyzer</h1>
+    <p>Upload an image — Claude identifies the dominant colors, hex codes, and mood.</p>
+  </header>
+
+  <div class="drop" id="drop">
+    <div class="icon">📂</div>
+    <p><b>Click to choose</b> or drag &amp; drop an image here<br>PNG · JPG · GIF · WebP</p>
+    <input type="file" id="file" accept="image/*" hidden>
+  </div>
+
+  <div id="preview"><img id="previewImg" alt="preview"></div>
+  <button class="btn" id="analyze" disabled>Analyze colors</button>
+  <div class="status" id="status"></div>
+  <div class="results" id="results">
+    <div class="mood" id="mood"></div>
+    <div id="swatches"></div>
+  </div>
+</div>
+
+<script>
+  const drop = document.getElementById('drop');
+  const fileInput = document.getElementById('file');
+  const preview = document.getElementById('preview');
+  const previewImg = document.getElementById('previewImg');
+  const analyzeBtn = document.getElementById('analyze');
+  const statusEl = document.getElementById('status');
+  const results = document.getElementById('results');
+  const moodEl = document.getElementById('mood');
+  const swatches = document.getElementById('swatches');
+  let selectedFile = null;
+
+  drop.addEventListener('click', () => fileInput.click());
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => {
+    e.preventDefault(); drop.classList.remove('over');
+    if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+  });
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files.length) handleFile(fileInput.files[0]);
+  });
+
+  function handleFile(file) {
+    selectedFile = file;
+    previewImg.src = URL.createObjectURL(file);
+    preview.style.display = 'block';
+    analyzeBtn.disabled = false;
+    results.style.display = 'none';
+    statusEl.textContent = '';
+  }
+
+  analyzeBtn.addEventListener('click', async () => {
+    if (!selectedFile) return;
+    analyzeBtn.disabled = true;
+    statusEl.textContent = 'Analyzing with Claude…';
+    results.style.display = 'none';
+
+    const form = new FormData();
+    form.append('image', selectedFile);
+
+    try {
+      const res = await fetch('/analyze', { method: 'POST', body: form });
+      const data = await res.json();
+      if (!res.ok) {
+        statusEl.innerHTML = '<span class="err">' + (data.error || 'Something went wrong.') + '</span>';
+      } else {
+        render(data);
+        statusEl.textContent = '';
+      }
+    } catch (err) {
+      statusEl.innerHTML = '<span class="err">Network error: ' + err.message + '</span>';
+    } finally {
+      analyzeBtn.disabled = false;
+    }
+  });
+
+  function render(data) {
+    moodEl.textContent = '“' + data.mood + '”';
+    swatches.innerHTML = '';
+    (data.colors || []).forEach(c => {
+      const row = document.createElement('div');
+      row.className = 'swatch';
+      row.innerHTML =
+        '<div class="chip" style="background:' + c.hex + '"></div>' +
+        '<div class="meta"><div class="name">' + c.name + '</div>' +
+        '<div class="hex">' + c.hex + '</div></div>' +
+        '<div class="bar-wrap"><div class="bar-track">' +
+        '<div class="bar-fill" style="width:' + c.coverage_percent + '%;background:' + c.hex + '"></div>' +
+        '</div><div class="pct">' + c.coverage_percent + '%</div></div>';
+      swatches.appendChild(row);
+    });
+    results.style.display = 'block';
+  }
+</script>
+<footer>API key stays on the Python server — never sent to your browser.</footer>
+</body>
+</html>
